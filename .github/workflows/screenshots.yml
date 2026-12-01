@@ -29,10 +29,6 @@ on:
         description: 'Whole site: follow links and capture every page found'
         type: boolean
         default: false
-      logins:
-        description: 'Site logins (locked by the dashboard, leave empty when running by hand)'
-        required: false
-        default: ''
       max_pages:
         description: 'Whole site: most pages to capture per site'
         type: choice
@@ -90,7 +86,6 @@ jobs:
           MAX_PAGES: ${{ inputs.max_pages }}
           OUT_ROOT: ../out/jobs
           SITE_LOGINS: ${{ secrets.SITE_LOGINS }}
-          LOGINS_ENC: ${{ inputs.logins }}
           LOGIN_KEY: ${{ secrets.LOGIN_KEY }}
         run: node screenshot.mjs
 

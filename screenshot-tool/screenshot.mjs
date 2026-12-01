@@ -35,23 +35,9 @@ const OUT_DIR = path.resolve(process.env.OUT_ROOT || '../out/jobs', jobId);
 const loginRules = []; // { key, host, path, cfg }
 let warning = '';
 const notes = [];
-// logins typed in the dashboard arrive locked (salt.iv.data); the LOGIN_KEY secret opens them
-let loginsRaw = process.env.SITE_LOGINS || '';
-if ((process.env.LOGINS_ENC || '').trim()) {
+if ((process.env.SITE_LOGINS || '').trim()) {
   try {
-    if (!process.env.LOGIN_KEY) throw new Error('no key');
-    const [salt, iv, data] = process.env.LOGINS_ENC.trim().split('.').map((x) => Buffer.from(x, 'base64'));
-    const dec = createDecipheriv('aes-256-gcm', pbkdf2Sync(process.env.LOGIN_KEY, salt, 100000, 32, 'sha256'), iv);
-    dec.setAuthTag(data.subarray(data.length - 16));
-    loginsRaw = Buffer.concat([dec.update(data.subarray(0, data.length - 16)), dec.final()]).toString('utf8');
-  } catch {
-    warning = 'The logins from the dashboard could not be opened. The Login key in the dashboard must be exactly the same as the LOGIN_KEY repository secret.';
-    console.error(warning);
-  }
-}
-if (loginsRaw.trim()) {
-  try {
-    const parsed = JSON.parse(loginsRaw);
+    const parsed = JSON.parse(process.env.SITE_LOGINS);
     for (const [rawKey, cfg] of Object.entries(parsed)) {
       const key = rawKey.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
       const slash = key.indexOf('/');
@@ -80,6 +66,30 @@ function findLogin(url) {
     if (!best || r.path.length > best.path.length) best = r;
   }
   return best;
+}
+
+// ---- sessions saved with the dashboard's "Sign in once" (locked with the LOGIN_KEY secret) ----
+const SESSION_DIR = path.resolve(process.env.OUT_ROOT || '../out/jobs', '..', 'sessions');
+const savedSessions = new Map(); // file name -> Playwright storage state
+if (process.env.LOGIN_KEY && fs.existsSync(SESSION_DIR)) {
+  for (const f of fs.readdirSync(SESSION_DIR).filter((x) => x.endsWith('.enc'))) {
+    try {
+      const [salt, iv, data] = fs.readFileSync(path.join(SESSION_DIR, f), 'utf8').trim().split('.').map((x) => Buffer.from(x, 'base64'));
+      const d = createDecipheriv('aes-256-gcm', pbkdf2Sync(process.env.LOGIN_KEY, salt, 100000, 32, 'sha256'), iv);
+      d.setAuthTag(data.subarray(data.length - 16));
+      savedSessions.set(f, JSON.parse(Buffer.concat([d.update(data.subarray(0, data.length - 16)), d.final()]).toString('utf8')));
+    } catch {
+      notes.push(`The saved sign-in ${f.replace(/\.enc$/, '')} could not be opened. The LOGIN_KEY secret may have changed: sign in again.`);
+    }
+  }
+}
+// same naming as login-server.mjs
+function savedSessionFor(url) {
+  const u = new URL(url);
+  const host = u.hostname.toLowerCase();
+  const first = u.pathname.split('/').filter(Boolean)[0];
+  const key = host + (host.endsWith('.github.io') && first ? '/' + first : '');
+  return savedSessions.get(key.replace(/\//g, '__') + '.enc');
 }
 
 const DEFAULT_USER = [
@@ -735,7 +745,8 @@ for (const t of targets) {
   }
 
   const host = new URL(t.url).hostname.toLowerCase();
-  const rule = findLogin(t.url);
+  const saved = savedSessionFor(t.url); // a session saved by hand wins over typed logins
+  const rule = saved ? null : findLogin(t.url);
 
   if (items.filter((i) => i.ok && !i.debug).length >= TOTAL_CAP) {
     items.push({
@@ -758,7 +769,7 @@ for (const t of targets) {
     userAgent: DESKTOP_UA,
     isMobile: false,
     hasTouch: false,
-    storageState: rule ? sessions.get(rule.key) : undefined,
+    storageState: saved || (rule ? sessions.get(rule.key) : undefined),
   });
   const page = await context.newPage();
 

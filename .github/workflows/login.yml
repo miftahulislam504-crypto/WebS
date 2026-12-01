@@ -1,0 +1,96 @@
+name: Sign-in Window
+run-name: Sign-in ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: 'Job id (the dashboard sets this)'
+        required: true
+        default: 'in-manual'
+      site_url:
+        description: 'Link of the site to sign in to'
+        required: true
+
+permissions:
+  contents: write
+
+# shares the group with the screenshot runs so pushes to the screenshots branch never collide
+concurrency:
+  group: screenshots-output
+  cancel-in-progress: false
+
+jobs:
+  signin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Playwright
+        working-directory: screenshot-tool
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Open the screenshots branch
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          REMOTE="https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+          if git ls-remote --exit-code --heads "$REMOTE" screenshots >/dev/null 2>&1; then
+            git clone --depth 1 --branch screenshots "$REMOTE" out
+          else
+            mkdir out
+            git -C out init -q -b screenshots
+            git -C out remote add origin "$REMOTE"
+          fi
+
+      - name: Run the sign-in window
+        env:
+          SITE_URL: ${{ inputs.site_url }}
+          JOB_ID: ${{ inputs.job_id }}
+          LOGIN_KEY: ${{ secrets.LOGIN_KEY }}
+        run: |
+          ROOT="$PWD"
+          cd screenshot-tool
+          READY_FILE="$ROOT/ready.txt" OUT_DIR="$ROOT/out/sessions" node login-server.mjs &
+          SERVER=$!
+          for i in $(seq 1 60); do [ -s "$ROOT/ready.txt" ] && break; sleep 1; done
+          [ -s "$ROOT/ready.txt" ] || { echo "The sign-in window did not start (is the LOGIN_KEY secret set?)"; exit 1; }
+          curl -sSL -o "$ROOT/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x "$ROOT/cloudflared"
+          "$ROOT/cloudflared" tunnel --no-autoupdate --url http://localhost:8080 > "$ROOT/tunnel.log" 2>&1 &
+          URL=""
+          for i in $(seq 1 60); do
+            URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$ROOT/tunnel.log" | grep -v '^https://api\.' | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 1
+          done
+          [ -n "$URL" ] || { cat "$ROOT/tunnel.log"; exit 1; }
+          mkdir -p "$ROOT/out/login"
+          echo "{\"url\":\"$URL/?t=$(cat "$ROOT/ready.txt")\"}" > "$ROOT/out/login/$JOB_ID.json"
+          cd "$ROOT/out"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git symbolic-ref HEAD refs/heads/publish
+          git add -A
+          git commit -qm "Sign-in window $JOB_ID"
+          git push -qf origin publish:screenshots
+          wait $SERVER || true
+
+      - name: Publish the saved session
+        if: always()
+        run: |
+          cd out
+          rm -rf login
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git symbolic-ref HEAD refs/heads/publish
+          git add -A
+          git commit -qm "Sign-in finished" || true
+          git push -qf origin publish:screenshots
