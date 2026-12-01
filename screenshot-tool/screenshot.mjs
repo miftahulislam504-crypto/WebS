@@ -69,7 +69,7 @@ function findLogin(url) {
 }
 
 // ---- sessions saved with the dashboard's "Sign in once" (locked with the LOGIN_KEY secret) ----
-const SESSION_DIR = path.resolve(process.env.OUT_ROOT || '../out/jobs', '..', 'sessions');
+const SESSION_DIR = path.resolve(process.env.SESSION_DIR || '../signins/sessions');
 const savedSessions = new Map(); // file name -> Playwright storage state
 if (process.env.LOGIN_KEY && fs.existsSync(SESSION_DIR)) {
   for (const f of fs.readdirSync(SESSION_DIR).filter((x) => x.endsWith('.enc'))) {

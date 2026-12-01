@@ -701,13 +701,14 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
       });
       if (res.status !== 204) { setStatus(explain(res), { error: true }); return; }
     } catch { setStatus(NETWORK, { error: true }); return; }
-    for (let i = 0; i < 70; i++) {
-      await sleep(4000);
+    for (let i = 0; i < 90; i++) {
+      setStatus('Starting the sign-in window on GitHub', { busy: true, sub: `Usually 1 to 3 minutes. Waiting ${i * 5} s.`, link: `https://github.com/${cfg.repo}/actions/workflows/login.yml` });
+      await sleep(5000);
       try {
-        const r = await gh(`/repos/${cfg.repo}/contents/login/${job}.json?ref=${encodeURIComponent(cfg.branch)}`, { raw: true });
+        const r = await gh(`/repos/${cfg.repo}/contents/login/${job}.json?ref=sessions`, { raw: true });
         if (!r.ok) continue;
         const j = await r.json();
-        setStatus('The sign-in window is ready', { done: true, sub: 'Open it, type your Login key, sign in, then press Save session. It closes by itself after about 12 minutes.' });
+        setStatus('The sign-in window is ready', { done: true, sub: 'Open it, type your Login key, tap a field, tap the box at the bottom and type, then press Save session. It closes by itself after about 20 minutes.' });
         const a = document.createElement('a');
         a.href = j.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open sign-in window';
         $('#statusSub').append(' ', a);

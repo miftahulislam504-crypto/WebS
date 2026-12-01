@@ -15,38 +15,44 @@ on:
 permissions:
   contents: write
 
-# shares the group with the screenshot runs so pushes to the screenshots branch never collide
+# saved sessions live on their own small branch, so this never waits for screenshot runs
 concurrency:
-  group: screenshots-output
+  group: signin-session
   cancel-in-progress: false
 
 jobs:
   signin:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('screenshot-tool/package.json') }}
+
       - name: Install Playwright
         working-directory: screenshot-tool
         run: |
           npm install --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          npx playwright install chromium
+          npx playwright install-deps chromium
 
-      - name: Open the screenshots branch
+      - name: Open the sessions branch
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           REMOTE="https://x-access-token:${TOKEN}@github.com/${REPO}.git"
-          if git ls-remote --exit-code --heads "$REMOTE" screenshots >/dev/null 2>&1; then
-            git clone --depth 1 --branch screenshots "$REMOTE" out
+          if git ls-remote --exit-code --heads "$REMOTE" sessions >/dev/null 2>&1; then
+            git clone --depth 1 --branch sessions "$REMOTE" out
           else
             mkdir out
-            git -C out init -q -b screenshots
+            git -C out init -q -b sessions
             git -C out remote add origin "$REMOTE"
           fi
 
@@ -80,7 +86,7 @@ jobs:
           git symbolic-ref HEAD refs/heads/publish
           git add -A
           git commit -qm "Sign-in window $JOB_ID"
-          git push -qf origin publish:screenshots
+          git push -qf origin publish:sessions
           wait $SERVER || true
 
       - name: Publish the saved session
@@ -93,4 +99,4 @@ jobs:
           git symbolic-ref HEAD refs/heads/publish
           git add -A
           git commit -qm "Sign-in finished" || true
-          git push -qf origin publish:screenshots
+          git push -qf origin publish:sessions

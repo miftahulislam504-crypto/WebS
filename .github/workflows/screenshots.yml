@@ -74,6 +74,13 @@ jobs:
             git -C out remote add origin "$REMOTE"
           fi
 
+      - name: Fetch saved sign-ins
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git clone --depth 1 --branch sessions "https://x-access-token:${TOKEN}@github.com/${REPO}.git" signins >/dev/null 2>&1 || mkdir signins
+
       - name: Take screenshots
         working-directory: screenshot-tool
         env:
@@ -87,6 +94,7 @@ jobs:
           OUT_ROOT: ../out/jobs
           SITE_LOGINS: ${{ secrets.SITE_LOGINS }}
           LOGIN_KEY: ${{ secrets.LOGIN_KEY }}
+          SESSION_DIR: ../signins/sessions
         run: node screenshot.mjs
 
       - name: Publish to the screenshots branch

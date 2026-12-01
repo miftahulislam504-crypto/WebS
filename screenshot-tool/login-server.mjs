@@ -10,7 +10,7 @@ import { randomBytes, createHash, timingSafeEqual, pbkdf2Sync, createCipheriv } 
 const { SITE_URL = '', LOGIN_KEY = '' } = process.env;
 const OUT_DIR = path.resolve(process.env.OUT_DIR || '../out/sessions');
 const READY = path.resolve(process.env.READY_FILE || '../ready.txt');
-const W = 520, H = 860;
+const W = 400, H = 760;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 if (!LOGIN_KEY) { console.error('The LOGIN_KEY repository secret is missing.'); process.exit(1); }
 
@@ -24,23 +24,29 @@ const hash = (s) => createHash('sha256').update(s).digest();
 const keyOk = (k) => timingSafeEqual(hash(String(k)), hash(LOGIN_KEY));
 
 const PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sign in</title>
-<style>body{margin:0;font:15px system-ui;background:#111;color:#eee}#v{width:100%;display:block;touch-action:none;background:#fff}#m{padding:8px}
-.bar{display:flex;gap:6px;padding:6px;flex-wrap:wrap;position:sticky;bottom:0;background:#111}.bar input{flex:1;min-width:140px;padding:10px;font-size:16px}.bar button{padding:10px 12px;font-size:15px}</style>
+<style>body{margin:0;font:15px system-ui;background:#111;color:#eee}#v{width:100%;display:block;touch-action:none;background:#fff}#m{padding:8px;font-size:13px;word-break:break-all}
+.bar{display:flex;gap:6px;padding:6px;flex-wrap:wrap;position:sticky;bottom:0;background:#111}.bar input{flex:1 1 100%;padding:10px;font-size:16px}.bar button{padding:10px 12px;font-size:15px}</style>
 <img id=v alt=""><div id=m>Connecting...</div>
-<div class=bar><input id=tx placeholder="Type here, then Send" autocapitalize=off autocomplete=off><button id=send>Send</button><button data-k=Tab>Tab</button><button data-k=Enter>Enter</button><button data-k=Backspace>Del</button><button id=save>Save session</button></div>
+<div class=bar><input id=tx placeholder="Tap a field above, then tap here and type" autocapitalize=off autocomplete=off autocorrect=off spellcheck=false>
+<button data-k=Tab>Tab</button><button data-k=Enter>Enter</button><button id=save>Save session</button></div>
 <script>
-var W=${W},H=${H},q=new URLSearchParams(location.search),k=prompt('Login key');
-var ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws?t='+q.get('t')+'&k='+encodeURIComponent(k||''));
-var v=document.getElementById('v'),m=document.getElementById('m');
-function S(o){if(ws.readyState==1)ws.send(JSON.stringify(o))}
-ws.onopen=function(){m.textContent='Connected. Tap the page like on a phone, type below, and press Save session once you are signed in.'};
-ws.onclose=function(){m.textContent='Closed (wrong key, session saved, or time is up).'};
-ws.onmessage=function(e){var d=e.data;if(d[0]=='{'){var o=JSON.parse(d);if(o.t=='saved')m.textContent='Session saved. You can close this page.';if(o.t=='err')m.textContent=o.v}else v.src='data:image/jpeg;base64,'+d};
+var W=${W},H=${H},q=new URLSearchParams(location.search),k=prompt('Login key')||'',ws,saved=false,ok=false,tries=0,info='',prev='';
+var v=document.getElementById('v'),m=document.getElementById('m'),tx=document.getElementById('tx');
+function say(s){m.textContent=s}
+function S(o){if(ws&&ws.readyState==1)ws.send(JSON.stringify(o))}
+function connect(){
+  ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws?t='+q.get('t')+'&k='+encodeURIComponent(k));
+  ws.onopen=function(){ok=true;tries=0;say('Connected. '+info)};
+  ws.onclose=function(){if(saved)return;if(!ok&&tries>=3){say('Could not connect. Wrong Login key? Reload the page and try again.');return}tries++;say('Reconnecting...');setTimeout(connect,1500)};
+  ws.onmessage=function(e){var d=e.data;if(d[0]=='{'){var o=JSON.parse(d);if(o.t=='saved'){saved=true;say('Session saved. You can close this page.')}else if(o.t=='err')say(o.v);else if(o.t=='info'){info=o.v;say('Connected. '+info)}}else v.src='data:image/jpeg;base64,'+d}
+}
+connect();
 var sx=null,sy,ly,mv;
 v.onpointerdown=function(e){sx=e.clientX;sy=ly=e.clientY;mv=false;v.setPointerCapture(e.pointerId)};
 v.onpointermove=function(e){if(sx==null)return;if(Math.abs(e.clientX-sx)+Math.abs(e.clientY-sy)>12)mv=true;if(mv){S({t:'wheel',dy:(ly-e.clientY)*W/v.getBoundingClientRect().width});ly=e.clientY}};
-v.onpointerup=function(e){if(sx==null)return;if(!mv){var r=v.getBoundingClientRect();S({t:'tap',x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height})}sx=null};
-document.getElementById('send').onclick=function(){var i=document.getElementById('tx');if(i.value){S({t:'text',v:i.value});i.value=''}};
+v.onpointerup=function(e){if(sx==null)return;if(!mv){var r=v.getBoundingClientRect();tx.value='';prev='';S({t:'tap',x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height})}sx=null};
+tx.oninput=function(){var a=prev,b=tx.value,i=0;while(i<a.length&&i<b.length&&a[i]==b[i])i++;for(var j=a.length-i;j>0;j--)S({t:'key',k:'Backspace'});if(b.length>i)S({t:'text',v:b.slice(i)});prev=b};
+tx.onkeydown=function(e){if(e.key=='Enter'){e.preventDefault();S({t:'key',k:'Enter'})}};
 document.querySelectorAll('[data-k]').forEach(function(b){b.onclick=function(){S({t:'key',k:b.dataset.k})}});
 document.getElementById('save').onclick=function(){S({t:'save'})};
 </script>`;
@@ -89,22 +95,36 @@ async function save(ws) {
   setTimeout(() => process.exit(0), 1500);
 }
 
+const say = (o) => {
+  const s = JSON.stringify(o);
+  for (const c of wss.clients) if (c.readyState === 1) c.send(s);
+};
+const shortUrl = () => {
+  try { const u = new URL(page.url()); return u.host + u.pathname + u.hash; } catch { return ''; }
+};
+page.on('framenavigated', (f) => { if (f === page.mainFrame()) say({ t: 'info', v: shortUrl() }); });
+setInterval(() => say({ t: 'p' }), 15000); // keeps the tunnel connection from going idle
+
 wss.on('connection', (ws) => {
   cdp.send('Page.stopScreencast').catch(() => {}).then(cast).catch(() => {}); // a fresh first frame
-  ws.on('message', async (raw) => {
-    let m;
-    try { m = JSON.parse(raw); } catch { return; }
-    try {
-      if (m.t === 'tap') await page.mouse.click(Number(m.x) || 0, Number(m.y) || 0);
-      else if (m.t === 'wheel') await page.mouse.wheel(0, Number(m.dy) || 0);
-      else if (m.t === 'text') await page.keyboard.insertText(String(m.v).slice(0, 500));
-      else if (m.t === 'key' && ['Tab', 'Enter', 'Backspace'].includes(m.k)) await page.keyboard.press(m.k);
-      else if (m.t === 'save') await save(ws);
-    } catch (e) {
-      ws.send(JSON.stringify({ t: 'err', v: String(e.message).slice(0, 120) }));
-    }
+  ws.send(JSON.stringify({ t: 'info', v: shortUrl() }));
+  let chain = Promise.resolve(); // taps and keys are done one after another, in order
+  ws.on('message', (raw) => {
+    chain = chain.then(async () => {
+      let m;
+      try { m = JSON.parse(raw); } catch { return; }
+      try {
+        if (m.t === 'tap') await page.mouse.click(Number(m.x) || 0, Number(m.y) || 0);
+        else if (m.t === 'wheel') await page.mouse.wheel(0, Number(m.dy) || 0);
+        else if (m.t === 'text') await page.keyboard.insertText(String(m.v).slice(0, 500));
+        else if (m.t === 'key' && ['Tab', 'Enter', 'Backspace'].includes(m.k)) await page.keyboard.press(m.k);
+        else if (m.t === 'save') await save(ws);
+      } catch (e) {
+        ws.send(JSON.stringify({ t: 'err', v: String(e.message).slice(0, 120) }));
+      }
+    });
   });
 });
 
 server.listen(8080, () => fs.writeFileSync(READY, TOKEN));
-setTimeout(() => process.exit(0), 12 * 60 * 1000); // the window closes by itself
+setTimeout(() => process.exit(0), 20 * 60 * 1000); // the window closes by itself after 20 minutes
