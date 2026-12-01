@@ -1,8 +1,9 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pbkdf2Sync, createDecipheriv } from 'node:crypto';
 
-const TOOL_VERSION = '4';
+const TOOL_VERSION = '5';
 const WIDTH = Number(process.env.WIDTH || 1440);
 const HEIGHT = Math.round((WIDTH * 10) / 16); // 16:10 desktop screen
 const SCALE = Number(process.env.SCALE || 1);
@@ -34,9 +35,23 @@ const OUT_DIR = path.resolve(process.env.OUT_ROOT || '../out/jobs', jobId);
 const loginRules = []; // { key, host, path, cfg }
 let warning = '';
 const notes = [];
-if ((process.env.SITE_LOGINS || '').trim()) {
+// logins typed in the dashboard arrive locked (salt.iv.data); the LOGIN_KEY secret opens them
+let loginsRaw = process.env.SITE_LOGINS || '';
+if ((process.env.LOGINS_ENC || '').trim()) {
   try {
-    const parsed = JSON.parse(process.env.SITE_LOGINS);
+    if (!process.env.LOGIN_KEY) throw new Error('no key');
+    const [salt, iv, data] = process.env.LOGINS_ENC.trim().split('.').map((x) => Buffer.from(x, 'base64'));
+    const dec = createDecipheriv('aes-256-gcm', pbkdf2Sync(process.env.LOGIN_KEY, salt, 100000, 32, 'sha256'), iv);
+    dec.setAuthTag(data.subarray(data.length - 16));
+    loginsRaw = Buffer.concat([dec.update(data.subarray(0, data.length - 16)), dec.final()]).toString('utf8');
+  } catch {
+    warning = 'The logins from the dashboard could not be opened. The Login key in the dashboard must be exactly the same as the LOGIN_KEY repository secret.';
+    console.error(warning);
+  }
+}
+if (loginsRaw.trim()) {
+  try {
+    const parsed = JSON.parse(loginsRaw);
     for (const [rawKey, cfg] of Object.entries(parsed)) {
       const key = rawKey.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
       const slash = key.indexOf('/');

@@ -164,6 +164,9 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
     <label class="lbl" for="s-token">Access token</label>
     <input type="password" id="s-token" placeholder="github_pat_..." autocomplete="off" autocapitalize="off" spellcheck="false">
     <p class="hint">Create a fine-grained token for this repository only, with Actions set to read and write and Contents set to read. It is saved in this browser and nowhere else. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a token</a></p>
+    <label class="lbl" for="s-key">Login key</label>
+    <input type="password" id="s-key" placeholder="any secret text" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p class="hint">Make up any text and save the same text as a repository secret named LOGIN_KEY (Settings, Secrets and variables, Actions). It locks the logins you send.</p>
     <details>
       <summary>Advanced</summary>
       <label class="lbl" for="s-workflow">Workflow file</label>
@@ -181,6 +184,11 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
     <label class="lbl" for="links">Links</label>
     <textarea id="links" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="https://example.com&#10;home https://another-site.com"></textarea>
     <p class="hint">One link per line. Put a name before a link to choose its file name. With Whole site, one link per site is enough.</p>
+    <details id="loginBox">
+      <summary>Site logins</summary>
+      <textarea id="logins" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="site  email  password&#10;miftahulislam504-crypto.github.io/EZ_MENU  demo@mail.com  pass123"></textarea>
+      <p class="hint">One site per line: site, email, password (no spaces inside). Add a login page link at the end only if the form is not found. Saved in this browser only, and sent to GitHub encrypted with your Login key.</p>
+    </details>
     <div class="options">
       <fieldset class="seg">
         <legend class="lg">Pages</legend>
@@ -265,7 +273,7 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
   };
 
   const cfg = Object.assign(
-    { repo: '', token: '', workflow: 'screenshots.yml', ref: 'main', branch: 'screenshots' },
+    { repo: '', token: '', key: '', workflow: 'screenshots.yml', ref: 'main', branch: 'screenshots' },
     store.get(KEY) || {}
   );
 
@@ -274,6 +282,34 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
   let shownJob = '';
 
   const configured = () => Boolean(cfg.repo && cfg.token);
+
+  // ---- site logins: parsed, then locked with the Login key before they leave the browser
+  const LOGINS = 'shotdash.logins';
+  function parseLogins(raw) {
+    const out = {};
+    for (const line of raw.split('\n')) {
+      const t = line.trim();
+      if (!t || t.startsWith('#')) continue;
+      const p = t.split(/\s+/);
+      if (p.length < 3) return { error: 'Each login line needs: site, email, password.' };
+      const c = { username: p[1], password: p[2] };
+      if (/^https?:\/\//i.test(p[3] || '')) c.loginUrl = p[3];
+      out[p[0]] = c;
+    }
+    return { json: Object.keys(out).length ? JSON.stringify(out) : '' };
+  }
+  async function lockLogins(text, pass) {
+    const enc = new TextEncoder();
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const base = await crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, base,
+      { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(text)));
+    const b64 = (u) => btoa(String.fromCharCode(...u));
+    return [b64(salt), b64(iv), b64(ct)].join('.');
+  }
 
   // ---- GitHub API ---------------------------------------------------------
   async function gh(path, opts = {}) {
@@ -646,6 +682,15 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
     const parsed = parseLinks($('#links').value);
     if (parsed.error) { setStatus(parsed.error, { error: true }); return; }
 
+    const lg = parseLogins($('#logins').value);
+    if (lg.error) { setStatus(lg.error, { error: true }); return; }
+    if (lg.json && !cfg.key) {
+      openSettings();
+      $('#settingsMsg').textContent = 'Add a Login key first (it locks your site logins).';
+      return;
+    }
+    store.set(LOGINS, $('#logins').value);
+
     const job = newJobId();
     const crawl = $('input[name=crawl]:checked').value === 'true';
     const body = {
@@ -660,6 +705,10 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
         max_pages: $('input[name=maxpages]:checked').value,
       },
     };
+    if (lg.json) {
+      try { body.inputs.logins = await lockLogins(lg.json, cfg.key); }
+      catch { setStatus('Could not lock the logins in this browser.', { error: true }); return; }
+    }
 
     lockUI(true);
     clearResults();
@@ -684,6 +733,7 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
   function fillSettings() {
     $('#s-repo').value = cfg.repo;
     $('#s-token').value = cfg.token;
+    $('#s-key').value = cfg.key || '';
     $('#s-workflow').value = cfg.workflow;
     $('#s-ref').value = cfg.ref;
     $('#s-branch').value = cfg.branch;
@@ -709,6 +759,7 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
     Object.assign(cfg, {
       repo,
       token,
+      key: $('#s-key').value.trim(),
       workflow: $('#s-workflow').value.trim() || 'screenshots.yml',
       ref: $('#s-ref').value.trim() || 'main',
       branch: $('#s-branch').value.trim() || 'screenshots',
@@ -748,6 +799,7 @@ dialog img { display: block; width: 100%; max-width: 1920px; margin: 0 auto; }
   document.querySelectorAll('input[name=crawl]').forEach((r) => r.addEventListener('change', syncCrawl));
 
   fillSettings();
+  { const saved = store.get(LOGINS); if (saved) { $('#logins').value = saved; $('#loginBox').open = true; } }
   if (!configured()) {
     openSettings();
   } else {
